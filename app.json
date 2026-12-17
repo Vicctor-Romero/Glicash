@@ -13,6 +13,9 @@
         "light": "./assets/icon.png",
         "dark": "./assets/ios-dark.png",
         "tinted": "./assets/ios-tinted.png"
+      },
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
@@ -40,6 +43,12 @@
         }
       ]
     ],
-    "backgroundColor": "#081A31"
+    "backgroundColor": "#081A31",
+    "extra": {
+      "eas": {
+        "projectId": "392b74a8-d991-4a5c-8268-d67cfddf690e"
+      }
+    },
+    "owner": "vmrbaez"
   }
 }
