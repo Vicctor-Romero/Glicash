@@ -1,0 +1,246 @@
+import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
+import { StatusBar } from 'expo-status-bar';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { aFecha, aTexto, calcular, deFecha, inicioDe, listar, migrar, prestamos, type Movimiento, type Tipo } from './src/datos';
+import { Flecha } from './src/Flecha';
+import { Formulario } from './src/Formulario';
+import { Grafica } from './src/Grafica';
+import { Rango } from './src/Rango';
+import { color } from './src/tema';
+import { idioma, t } from './src/textos';
+import { BotonVidrio, Vidrio } from './src/Vidrio';
+
+// ponytail: una sola moneda por ahora; la base ya guarda la moneda de cada movimiento
+const MONEDA = 'USD';
+
+const DIAS = { '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
+type Periodo = keyof typeof DIAS | 'ALL' | { desde: string; hasta: string };
+
+const fechaCorta = (fecha: string) =>
+  deFecha(fecha).toLocaleDateString(idioma, { month: 'short', day: 'numeric', year: 'numeric' });
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="light" />
+      <SQLiteProvider databaseName="glicash.db" onInit={migrar}>
+        <Inicio />
+      </SQLiteProvider>
+    </SafeAreaProvider>
+  );
+}
+
+function Inicio() {
+  const db = useSQLiteContext();
+  const margen = useSafeAreaInsets();
+  const [movimientos, setMovimientos] = useState<Movimiento[]>();
+  const [periodo, setPeriodo] = useState<Periodo>('90D');
+  const [metrica, setMetrica] = useState<'saldo' | 'ganado'>('saldo');
+  const [elegido, setElegido] = useState<number>(); // día señalado en la gráfica
+  const [abierto, setAbierto] = useState<Movimiento | { nuevo: Tipo; prestamo?: number } | 'rango'>();
+
+  const cargar = useCallback(async () => {
+    try {
+      setMovimientos(await listar(db, MONEDA));
+    } catch (e) {
+      Alert.alert(t.error, String(e));
+    }
+  }, [db]);
+
+  useEffect(() => { cargar(); }, [cargar]);
+
+  const hoy = aFecha(new Date());
+  const [desde, hasta] =
+    typeof periodo === 'object' ? [periodo.desde, periodo.hasta]
+    : periodo === 'ALL' ? [movimientos?.at(-1)?.fecha ?? hoy, hoy]
+    : [inicioDe(DIAS[periodo], hoy), hoy];
+
+  const { dias, ganado, gastado } = useMemo(() => calcular(movimientos ?? [], desde, hasta), [movimientos, desde, hasta]);
+  const valores = useMemo(() => dias.map((d) => d[metrica]), [dias, metrica]);
+  const deudas = useMemo(() => prestamos(movimientos ?? []), [movimientos]);
+
+  if (!movimientos) return <View style={s.pantalla} />;
+
+  const pendientes = deudas.filter((p) => p.resta > 0);
+  const personaDe = new Map(deudas.map((p) => [p.id, p.persona]));
+  const tituloDe = (m: Movimiento) =>
+    m.persona !== null ? t.loanTo(m.persona)
+    : m.prestamo_id !== null ? t.repaymentFrom(personaDe.get(m.prestamo_id) ?? '?')
+    : m.nota || t.type[m.tipo];
+  const detalleDe = (m: Movimiento) =>
+    m.persona !== null || m.prestamo_id !== null ? m.nota : m.cuenta === 0 ? t.notCounted[m.tipo] : '';
+
+  const dia = elegido === undefined ? undefined : dias[elegido];
+  const total = aTexto((dia ?? dias[dias.length - 1])[metrica]);
+  const punto = total.indexOf('.');
+  const nombre = metrica === 'saldo' ? t.balance : t.earnings;
+  const cuando =
+    typeof periodo === 'object' ? t.between(fechaCorta(desde), fechaCorta(hasta))
+    : t.over(periodo === 'ALL' ? t.allTime : periodo);
+
+  const encabezado = (
+    <View style={{ paddingTop: margen.top + 20 }}>
+      <View style={s.resumen}>
+        <Pressable
+          onPress={() => setMetrica(metrica === 'saldo' ? 'ganado' : 'saldo')}
+          accessibilityRole="button" accessibilityHint={t.switchMetric} hitSlop={10}
+        >
+          <Text style={s.titulo}>
+            {dia ? fechaCorta(dia.fecha) : <>{t.your}<Text style={s.subrayado}>{nombre}</Text>{cuando}</>}
+          </Text>
+        </Pressable>
+        <View style={s.cifras}>
+          <View style={s.total} accessible accessibilityLabel={total}>
+            <Text style={s.entero}>{total.slice(0, punto)}</Text>
+            <Text style={s.centavos}>{total.slice(punto)}</Text>
+          </View>
+          <View style={s.pildoras}>
+            <Pildora tipo="entrada" etiqueta={t.earned} centavos={ganado} />
+            <Pildora tipo="salida" etiqueta={t.spent} centavos={-gastado} />
+          </View>
+        </View>
+      </View>
+
+      <Grafica
+        valores={valores} elegido={elegido} alElegir={setElegido}
+        descripcion={`${t.your}${nombre}${cuando}: ${aTexto(valores[0])} – ${aTexto(valores[valores.length - 1])}`}
+      />
+
+      <Vidrio style={s.periodos}>
+        {([...Object.keys(DIAS), 'ALL', 'CUSTOM'] as (keyof typeof DIAS | 'ALL' | 'CUSTOM')[]).map((p) => {
+          const activo = p === 'CUSTOM' ? typeof periodo === 'object' : p === periodo;
+          return (
+            <Pressable
+              key={p}
+              onPress={() => (p === 'CUSTOM' ? setAbierto('rango') : setPeriodo(p))}
+              accessibilityRole="button" accessibilityState={{ selected: activo }}
+              style={[s.periodo, activo && s.periodoActivo]}
+            >
+              <Text style={[s.periodoTexto, activo && { color: '#fff' }]}>
+                {p === 'ALL' ? t.all : p === 'CUSTOM' ? t.custom : p}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </Vidrio>
+
+      {pendientes.length > 0 && (
+        <>
+          <View style={s.seccionFila}>
+            <Text style={s.seccion} accessibilityRole="header">{t.owed}</Text>
+            <Text style={s.seccionTotal}>{aTexto(pendientes.reduce((suma, p) => suma + p.resta, 0))}</Text>
+          </View>
+          {pendientes.map((p) => (
+            <Pressable
+              key={p.id} style={s.fila} accessibilityRole="button"
+              onPress={() => setAbierto({ nuevo: 'entrada', prestamo: p.id })}
+            >
+              <View style={s.flex}>
+                <Text style={s.nota} numberOfLines={1}>{p.persona}</Text>
+                <Text style={s.detalle}>{t.leftOf(aTexto(p.resta), aTexto(p.monto))}</Text>
+              </View>
+              <Text style={s.cobrar}>{t.addRepayment}</Text>
+            </Pressable>
+          ))}
+        </>
+      )}
+
+      <Text style={s.seccion} accessibilityRole="header">{t.transactions}</Text>
+    </View>
+  );
+
+  return (
+    <View style={s.pantalla}>
+      <FlatList
+        data={movimientos}
+        keyExtractor={(m) => String(m.id)}
+        ListHeaderComponent={encabezado}
+        ListEmptyComponent={<Text style={s.vacio}>{t.empty}</Text>}
+        contentContainerStyle={{ paddingBottom: margen.bottom + 100 }}
+        scrollEnabled={elegido === undefined}
+        renderItem={({ item: m }) => (
+          <Pressable style={s.fila} onPress={() => setAbierto(m)} accessibilityRole="button">
+            <View style={s.flex}>
+              <Text style={s.nota} numberOfLines={1}>{tituloDe(m)}</Text>
+              <Text style={s.detalle}>{fechaCorta(m.fecha)}</Text>
+              {detalleDe(m) !== '' && <Text style={s.detalle} numberOfLines={1}>{detalleDe(m)}</Text>}
+            </View>
+            <Text style={[s.monto, { color: color[m.tipo] }]}>{m.tipo === 'entrada' ? '+' : '-'}{aTexto(m.monto)}</Text>
+          </Pressable>
+        )}
+      />
+
+      <View style={[s.botones, { bottom: margen.bottom + 12 }]}>
+        {(['entrada', 'salida'] as const).map((tipo) => (
+          <BotonVidrio
+            key={tipo} texto={t.type[tipo]} tinte={color[`${tipo}Boton`]} style={s.boton}
+            onPress={() => setAbierto({ nuevo: tipo })}
+          >
+            <Flecha tipo={tipo} color="#fff" lado={14} />
+          </BotonVidrio>
+        ))}
+      </View>
+
+      {abierto === 'rango' ? (
+        <Rango
+          desde={desde} hasta={hasta}
+          alElegir={(d, h) => { setPeriodo({ desde: d, hasta: h }); setAbierto(undefined); }}
+          alCerrar={() => setAbierto(undefined)}
+        />
+      ) : abierto && (
+        <Formulario
+          moneda={MONEDA}
+          tipo={'nuevo' in abierto ? abierto.nuevo : abierto.tipo}
+          movimiento={'nuevo' in abierto ? undefined : abierto}
+          prestamos={deudas}
+          prestamoInicial={'nuevo' in abierto ? abierto.prestamo : undefined}
+          alCerrar={() => setAbierto(undefined)}
+          alCambiar={cargar}
+        />
+      )}
+    </View>
+  );
+}
+
+function Pildora({ tipo, etiqueta, centavos }: { tipo: 'entrada' | 'salida'; etiqueta: string; centavos: number }) {
+  const texto = aTexto(centavos);
+  return (
+    <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${texto}`}>
+      <Flecha tipo={tipo} color={color[tipo]} />
+      <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{texto}</Text>
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  flex: { flex: 1 },
+  pantalla: { flex: 1, backgroundColor: color.fondo },
+  resumen: { paddingHorizontal: 20, marginBottom: 12 },
+  titulo: { color: color.texto, fontSize: 20, fontWeight: '500' },
+  subrayado: { textDecorationLine: 'underline' },
+  // Si las cifras no caben en una línea, las píldoras bajan.
+  cifras: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 10 },
+  total: { flexDirection: 'row', alignItems: 'flex-start' },
+  entero: { color: color.texto, fontSize: 38, lineHeight: 44, fontVariant: ['tabular-nums'] },
+  centavos: { color: color.texto, fontSize: 20, lineHeight: 28, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  pildoras: { flexDirection: 'row', gap: 8 },
+  pildora: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, borderRadius: 17, paddingHorizontal: 12 },
+  pildoraTexto: { fontSize: 15, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  periodos: { flexDirection: 'row', marginHorizontal: 16, marginTop: -28, height: 52, borderRadius: 26, padding: 4 },
+  periodo: { flexGrow: 1, justifyContent: 'center', alignItems: 'center', borderRadius: 22, paddingHorizontal: 6 },
+  periodoActivo: { backgroundColor: 'rgba(255,255,255,0.16)' },
+  periodoTexto: { color: color.suave, fontSize: 15, fontWeight: '600' },
+  seccion: { color: color.texto, fontSize: 20, fontWeight: '600', marginTop: 28, marginBottom: 6, paddingHorizontal: 20 },
+  seccionFila: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
+  seccionTotal: { color: color.suave, fontSize: 17, fontVariant: ['tabular-nums'], paddingRight: 20 },
+  cobrar: { color: color.entrada, fontSize: 16, fontWeight: '600' },
+  vacio: { textAlign: 'center', color: color.suave, fontSize: 17, lineHeight: 25, marginTop: 32, paddingHorizontal: 32 },
+  fila: { flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 20, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: color.borde },
+  nota: { fontSize: 17, color: color.texto },
+  detalle: { fontSize: 14, color: color.suave, marginTop: 2 },
+  monto: { fontSize: 17, fontWeight: '500', fontVariant: ['tabular-nums'] },
+  botones: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', gap: 12 },
+  boton: { flex: 1, height: 54 },
+});
