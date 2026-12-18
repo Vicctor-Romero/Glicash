@@ -36,6 +36,9 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
+# notas locales: tampoco se suben a EAS Build
+*.local.md
+
 # generated native folders
 /ios
 /android
