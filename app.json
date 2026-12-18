@@ -49,6 +49,12 @@
         "projectId": "392b74a8-d991-4a5c-8268-d67cfddf690e"
       }
     },
-    "owner": "vmrbaez"
+    "owner": "vmrbaez",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/392b74a8-d991-4a5c-8268-d67cfddf690e"
+    }
   }
 }
