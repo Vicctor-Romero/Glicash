@@ -100,6 +100,10 @@ logo/            Logo and icon masters (SVG)
 
 Glicash is in active development and is not on the stores yet. It runs on iOS today.
 
+## License
+
+The code is released under the [MIT License](LICENSE). The Glicash name and logo are not part of that license: please use your own if you publish a version of this app.
+
 ---
 
 <p align="center">
