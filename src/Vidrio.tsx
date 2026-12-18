@@ -26,7 +26,7 @@ export function BotonVidrio({ texto, onPress, tinte, disabled, style, children }
   return (
     <Vidrio style={[s.capsula, style]} tinte={tinte} interactivo>
       <Pressable
-        style={s.centro} onPress={onPress} disabled={disabled}
+        style={({ pressed }) => [s.centro, pressed && { opacity: 0.6 }]} onPress={onPress} disabled={disabled}
         accessibilityRole="button" accessibilityLabel={texto} accessibilityState={{ disabled }}
       >
         {children}

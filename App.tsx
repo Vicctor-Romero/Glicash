@@ -1,8 +1,9 @@
 import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Alert, Animated, FlatList, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { animar } from './src/animar';
 import { aFecha, aTexto, calcular, deFecha, inicioDe, listar, migrar, prestamos, type Movimiento, type Tipo } from './src/datos';
 import { Flecha } from './src/Flecha';
 import { Formulario } from './src/Formulario';
@@ -38,7 +39,7 @@ function Inicio() {
   const [movimientos, setMovimientos] = useState<Movimiento[]>();
   const [periodo, setPeriodo] = useState<Periodo>('90D');
   const [metrica, setMetrica] = useState<'saldo' | 'ganado'>('saldo');
-  const [elegido, setElegido] = useState<number>(); // día señalado en la gráfica
+  const [elegido, setElegido] = useState<number>(); // punto señalado en la gráfica
   const [abierto, setAbierto] = useState<Movimiento | { nuevo: Tipo; prestamo?: number } | 'rango'>();
 
   const cargar = useCallback(async () => {
@@ -52,13 +53,16 @@ function Inicio() {
   useEffect(() => { cargar(); }, [cargar]);
 
   const hoy = aFecha(new Date());
+  // La gráfica empieza en el primer movimiento: los días vacíos de antes solo aplastarían la línea.
+  const primera = movimientos?.at(-1)?.fecha ?? hoy;
+  const inicio = primera < hoy ? primera : hoy;
   const [desde, hasta] =
     typeof periodo === 'object' ? [periodo.desde, periodo.hasta]
-    : periodo === 'ALL' ? [movimientos?.at(-1)?.fecha ?? hoy, hoy]
-    : [inicioDe(DIAS[periodo], hoy), hoy];
+    : periodo === 'ALL' ? [inicio, hoy]
+    : [[inicioDe(DIAS[periodo], hoy), inicio].sort()[1], hoy];
 
-  const { dias, ganado, gastado } = useMemo(() => calcular(movimientos ?? [], desde, hasta), [movimientos, desde, hasta]);
-  const valores = useMemo(() => dias.map((d) => d[metrica]), [dias, metrica]);
+  const { puntos, ganado, gastado } = useMemo(() => calcular(movimientos ?? [], desde, hasta), [movimientos, desde, hasta]);
+  const valores = useMemo(() => puntos.map((p) => p[metrica]), [puntos, metrica]);
   const deudas = useMemo(() => prestamos(movimientos ?? []), [movimientos]);
 
   if (!movimientos) return <View style={s.pantalla} />;
@@ -72,9 +76,7 @@ function Inicio() {
   const detalleDe = (m: Movimiento) =>
     m.persona !== null || m.prestamo_id !== null ? m.nota : m.cuenta === 0 ? t.notCounted[m.tipo] : '';
 
-  const dia = elegido === undefined ? undefined : dias[elegido];
-  const total = aTexto((dia ?? dias[dias.length - 1])[metrica]);
-  const punto = total.indexOf('.');
+  const dia = elegido === undefined ? undefined : puntos[elegido];
   const nombre = metrica === 'saldo' ? t.balance : t.earnings;
   const cuando =
     typeof periodo === 'object' ? t.between(fechaCorta(desde), fechaCorta(hasta))
@@ -92,10 +94,7 @@ function Inicio() {
           </Text>
         </Pressable>
         <View style={s.cifras}>
-          <View style={s.total} accessible accessibilityLabel={total}>
-            <Text style={s.entero}>{total.slice(0, punto)}</Text>
-            <Text style={s.centavos}>{total.slice(punto)}</Text>
-          </View>
+          <Total centavos={(dia ?? puntos[puntos.length - 1])[metrica]} fijo={dia !== undefined} />
           <View style={s.pildoras}>
             <Pildora tipo="entrada" etiqueta={t.earned} centavos={ganado} />
             <Pildora tipo="salida" etiqueta={t.spent} centavos={-gastado} />
@@ -134,7 +133,7 @@ function Inicio() {
           </View>
           {pendientes.map((p) => (
             <Pressable
-              key={p.id} style={s.fila} accessibilityRole="button"
+              key={p.id} style={fila} accessibilityRole="button"
               onPress={() => setAbierto({ nuevo: 'entrada', prestamo: p.id })}
             >
               <View style={s.flex}>
@@ -160,15 +159,17 @@ function Inicio() {
         ListEmptyComponent={<Text style={s.vacio}>{t.empty}</Text>}
         contentContainerStyle={{ paddingBottom: margen.bottom + 100 }}
         scrollEnabled={elegido === undefined}
-        renderItem={({ item: m }) => (
-          <Pressable style={s.fila} onPress={() => setAbierto(m)} accessibilityRole="button">
-            <View style={s.flex}>
-              <Text style={s.nota} numberOfLines={1}>{tituloDe(m)}</Text>
-              <Text style={s.detalle}>{fechaCorta(m.fecha)}</Text>
-              {detalleDe(m) !== '' && <Text style={s.detalle} numberOfLines={1}>{detalleDe(m)}</Text>}
-            </View>
-            <Text style={[s.monto, { color: color[m.tipo] }]}>{m.tipo === 'entrada' ? '+' : '-'}{aTexto(m.monto)}</Text>
-          </Pressable>
+        renderItem={({ item: m, index }) => (
+          <Aparecer orden={index}>
+            <Pressable style={fila} onPress={() => setAbierto(m)} accessibilityRole="button">
+              <View style={s.flex}>
+                <Text style={s.nota} numberOfLines={1}>{tituloDe(m)}</Text>
+                <Text style={s.detalle}>{fechaCorta(m.fecha)}</Text>
+                {detalleDe(m) !== '' && <Text style={s.detalle} numberOfLines={1}>{detalleDe(m)}</Text>}
+              </View>
+              <Text style={[s.monto, { color: color[m.tipo] }]}>{m.tipo === 'entrada' ? '+' : '-'}{aTexto(m.monto)}</Text>
+            </Pressable>
+          </Aparecer>
         )}
       />
 
@@ -204,10 +205,56 @@ function Inicio() {
   );
 }
 
-function Pildora({ tipo, etiqueta, centavos }: { tipo: 'entrada' | 'salida'; etiqueta: string; centavos: number }) {
-  const texto = aTexto(centavos);
+/** Cuenta desde la cifra que se ve hasta la nueva. Con `fijo` (al deslizar el dedo por la gráfica) cambia al instante. */
+function useConteo(centavos: number, fijo = false) {
+  const [visto, setVisto] = useState(0);
+  useEffect(() => {
+    if (fijo) { setVisto(centavos); return; }
+    const valor = new Animated.Value(visto);
+    valor.addListener(({ value }) => setVisto(Math.round(value)));
+    animar(valor, centavos, 500).start();
+    return () => { valor.stopAnimation(); valor.removeAllListeners(); };
+    // `visto` se lee solo al arrancar: es la cifra que hay en pantalla en ese momento.
+  }, [centavos, fijo]);
+  return fijo ? centavos : visto;
+}
+
+function Total({ centavos, fijo }: { centavos: number; fijo: boolean }) {
+  const final = aTexto(centavos);
+  const visto = aTexto(useConteo(centavos, fijo));
+  const cifra = (texto: string, estilo: StyleProp<ViewStyle>) => {
+    const punto = texto.indexOf('.');
+    return (
+      <View style={[s.total, estilo]}>
+        <Text style={s.entero}>{texto.slice(0, punto)}</Text>
+        <Text style={s.centavos}>{texto.slice(punto)}</Text>
+      </View>
+    );
+  };
+  // Una copia invisible de la cifra más larga (la final o la que se ve) reserva el ancho:
+  // así las píldoras no saltan de renglón cuando la cuenta termina.
   return (
-    <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${texto}`}>
+    <View accessible accessibilityLabel={final}>
+      {cifra(final.length > visto.length ? final : visto, { opacity: 0 })}
+      {cifra(visto, StyleSheet.absoluteFill)}
+    </View>
+  );
+}
+
+/** Las filas entran en cascada al abrir la app; una fila nueva aparece suavemente. */
+function Aparecer({ orden, children }: { orden: number; children: ReactNode }) {
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => { animar(v, 1, 300, true, Math.min(orden, 8) * 40).start(); }, [v]);
+  const translateY = v.interpolate({ inputRange: [0, 1], outputRange: [12, 0] });
+  return <Animated.View style={{ opacity: v, transform: [{ translateY }] }}>{children}</Animated.View>;
+}
+
+const fila = ({ pressed }: { pressed: boolean }): ViewStyle[] => [s.fila, pressed ? { opacity: 0.5 } : {}];
+
+function Pildora({ tipo, etiqueta, centavos }: { tipo: 'entrada' | 'salida'; etiqueta: string; centavos: number }) {
+  const texto = aTexto(useConteo(centavos));
+  return (
+    <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${aTexto(centavos)}`}>
       <Flecha tipo={tipo} color={color[tipo]} />
       <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{texto}</Text>
     </View>

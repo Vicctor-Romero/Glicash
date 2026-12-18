@@ -57,15 +57,22 @@ test('saldo, ganado y gastado por periodo', () => {
   assert.deepEqual(calcular(movs, '2026-12-01', '2026-12-04'), {
     ganado: 20050,
     gastado: 2000,
-    dias: [
+    puntos: [
+      { fecha: '2026-12-01', saldo: 9900, ganado: 0 }, // apertura: lo que había antes del periodo
+      { fecha: '2026-12-01', saldo: 59900, ganado: 0 },
       { fecha: '2026-12-01', saldo: 71950, ganado: 12050 },
-      { fecha: '2026-12-02', saldo: 71950, ganado: 12050 },
+      { fecha: '2026-12-02', saldo: 71950, ganado: 12050 }, // día sin movimientos
+      { fecha: '2026-12-03', saldo: 69950, ganado: 12050 },
       { fecha: '2026-12-03', saldo: 39950, ganado: 12050 },
       { fecha: '2026-12-04', saldo: 47950, ganado: 20050 },
     ],
   });
+  // Entrada y salida el mismo día: la línea sube y baja. Dentro del día manda el orden de registro (id).
+  const hoy = [{ ...mov('salida', 4000, '2026-12-01'), id: 2 }, { ...mov('entrada', 10000, '2026-12-01'), id: 1 }];
+  assert.deepEqual(calcular(hoy, '2026-12-01', '2026-12-01').puntos.map((p) => p.saldo), [0, 10000, 6000]);
   // Cruza los dos cambios de horario sin repetir ni saltar días.
-  assert.equal(new Set(calcular([], '2026-01-01', '2026-12-31').dias.map((d) => d.fecha)).size, 365);
+  const fechas = calcular([], '2026-01-01', '2026-12-31').puntos.map((p) => p.fecha);
+  assert.deepEqual([fechas.length, new Set(fechas).size], [365, 365]);
 });
 
 test('la línea de la gráfica no inventa picos', () => {
@@ -95,6 +102,6 @@ test('préstamos: abonado y lo que falta', () => {
   ];
   assert.deepEqual(prestamos(movs).map((p) => [p.persona, p.pagado, p.resta]), [['Ana', 7500, 12500], ['Luis', 1500, 0]]);
   // Los préstamos y abonos mueven el efectivo pero no son ganancia ni gasto.
-  const { ganado, gastado, dias } = calcular(movs, '2026-12-01', '2026-12-09');
-  assert.deepEqual([ganado, gastado, dias.at(-1)!.saldo], [9999, 0, 9999 - 20000 + 7500 - 1000 + 1500]);
+  const { ganado, gastado, puntos } = calcular(movs, '2026-12-01', '2026-12-09');
+  assert.deepEqual([ganado, gastado, puntos.at(-1)!.saldo], [9999, 0, 9999 - 20000 + 7500 - 1000 + 1500]);
 });

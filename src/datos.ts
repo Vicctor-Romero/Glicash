@@ -17,7 +17,7 @@ export type Movimiento = {
 
 export type Prestamo = { id: number; persona: string; fecha: string; monto: number; pagado: number; resta: number };
 
-export type Dia = { fecha: string; saldo: number; ganado: number }; // ganado: acumulado desde el inicio del periodo
+export type Punto = { fecha: string; saldo: number; ganado: number }; // ganado: acumulado desde el inicio del periodo
 
 // Una entrada por versión de la base. Nunca editar las ya publicadas: agregar otra al final.
 export const MIGRACIONES = [
@@ -121,32 +121,33 @@ export function inicioDe(dias: number, hoy: string): string {
   return aFecha(d);
 }
 
-/** Saldo y ganancia acumulada al cierre de cada día entre `desde` y `hasta`, ambos incluidos. */
+/**
+ * Saldo y ganancia acumulada entre `desde` y `hasta`, ambos incluidos: un punto con el saldo de apertura,
+ * uno después de cada movimiento y uno por cada día sin movimientos.
+ */
 export function calcular(movimientos: Movimiento[], desde: string, hasta: string) {
-  const porDia = new Map<string, { neto: number; ganado: number }>();
+  const porDia = new Map<string, Movimiento[]>();
   let saldo = 0;
   let ganado = 0;
   let gastado = 0;
-  for (const m of movimientos) {
-    const neto = m.tipo === 'entrada' ? m.monto : -m.monto;
-    if (m.fecha < desde) saldo += neto;
-    else if (m.fecha <= hasta) {
-      const dia = porDia.get(m.fecha) ?? { neto: 0, ganado: 0 };
-      dia.neto += neto;
-      if (m.cuenta && m.tipo === 'entrada') dia.ganado += m.monto;
-      if (m.cuenta && m.tipo === 'salida') gastado += m.monto;
-      porDia.set(m.fecha, dia);
-    }
+  // ponytail: no se guarda la hora; dentro de un día van en el orden en que se registraron (id)
+  for (const m of [...movimientos].sort((a, b) => a.id - b.id)) {
+    if (m.fecha < desde) saldo += m.tipo === 'entrada' ? m.monto : -m.monto;
+    else if (m.fecha <= hasta) porDia.set(m.fecha, [...(porDia.get(m.fecha) ?? []), m]);
   }
-  const dias: Dia[] = [];
+  const puntos: Punto[] = [{ fecha: desde, saldo, ganado }];
   for (const d = deFecha(desde); aFecha(d) <= hasta; d.setDate(d.getDate() + 1)) {
     const fecha = aFecha(d);
-    const dia = porDia.get(fecha);
-    saldo += dia?.neto ?? 0;
-    ganado += dia?.ganado ?? 0;
-    dias.push({ fecha, saldo, ganado });
+    const delDia = porDia.get(fecha);
+    if (!delDia && fecha !== desde) puntos.push({ fecha, saldo, ganado });
+    for (const m of delDia ?? []) {
+      saldo += m.tipo === 'entrada' ? m.monto : -m.monto;
+      if (m.cuenta && m.tipo === 'entrada') ganado += m.monto;
+      if (m.cuenta && m.tipo === 'salida') gastado += m.monto;
+      puntos.push({ fecha, saldo, ganado });
+    }
   }
-  return { dias, ganado, gastado };
+  return { puntos, ganado, gastado };
 }
 
 /**
@@ -164,8 +165,9 @@ export function trazo(valores: number[], ancho: number, techo: number, piso: num
   const indice = (i: number) => Math.round((i * (valores.length - 1)) / (n - 1));
   const crudos = Array.from({ length: n }, (_, i) => y(valores[indice(i)]));
 
-  // Suavizado gaussiano: cuanto más largo el periodo, más días abarca cada subida o bajada.
-  const sigma = Math.max(n / 36, 0.6);
+  // Suavizado gaussiano de ancho fijo en pantalla (~1/36 del ancho): con pocos puntos casi no actúa,
+  // así una entrada y una salida del mismo día se ven subir y bajar; con muchos, quita el serrucho.
+  const sigma = n / 36;
   const radio = Math.ceil(sigma * 3);
   const pesos = Array.from({ length: 2 * radio + 1 }, (_, k) => Math.exp(-((k - radio) ** 2) / (2 * sigma * sigma)));
   const total = pesos.reduce((a, b) => a + b, 0);
