@@ -29,10 +29,15 @@ export type Movimiento = {
   monto: number; // centavos, siempre positivo
   fecha: string; // AAAA-MM-DD, hora local
   nota: string;
+  categoria: string; // de dónde viene o a dónde va, escrita por el usuario; '' = sin categoría. Solo en ganancias y gastos
   cuenta: 0 | 1; // 0 = mueve el efectivo pero no es ganancia ni gasto (saldo inicial, depósito al banco, préstamos)
   persona: string | null; // solo en préstamos: a quién se le prestó (salida)
   prestamo_id: number | null; // solo en abonos: el préstamo que se está pagando (entrada)
+  apartado: number; // la pantalla a la que pertenece (Principal, Rentas…)
 };
+
+/** Una pantalla con su propio saldo, gráfica, movimientos y préstamos. El primero nace sin nombre y se muestra como "Principal". */
+export type Apartado = { id: number; nombre: string };
 
 export type Prestamo = { id: number; persona: string; fecha: string; monto: number; pagado: number; resta: number };
 
@@ -51,6 +56,10 @@ export const MIGRACIONES = [
   );`,
   `ALTER TABLE movimientos ADD COLUMN persona TEXT;
    ALTER TABLE movimientos ADD COLUMN prestamo_id INTEGER;`,
+  `ALTER TABLE movimientos ADD COLUMN categoria TEXT NOT NULL DEFAULT '';`,
+  `CREATE TABLE apartados (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL DEFAULT '');
+   INSERT INTO apartados (id) VALUES (1);
+   ALTER TABLE movimientos ADD COLUMN apartado INTEGER NOT NULL DEFAULT 1;`,
 ];
 
 export async function migrar(db: SQLiteDatabase) {
@@ -63,23 +72,42 @@ export async function migrar(db: SQLiteDatabase) {
 }
 
 // ponytail: carga todo el historial; paginar si algún día pasa de varios miles
-export function listar(db: SQLiteDatabase, moneda: Moneda) {
+export function listar(db: SQLiteDatabase, moneda: Moneda, apartado: number) {
   return db.getAllAsync<Movimiento>(
-    'SELECT * FROM movimientos WHERE moneda = ? ORDER BY fecha DESC, id DESC',
-    [moneda],
+    'SELECT * FROM movimientos WHERE moneda = ? AND apartado = ? ORDER BY fecha DESC, id DESC',
+    [moneda, apartado],
   );
 }
 
+export function listarApartados(db: SQLiteDatabase) {
+  return db.getAllAsync<Apartado>('SELECT id, nombre FROM apartados ORDER BY id');
+}
+
+/** Crea el apartado o, con `id`, le cambia el nombre. Devuelve su id. */
+export async function guardarApartado(db: SQLiteDatabase, nombre: string, id?: number) {
+  if (id === undefined) return (await db.runAsync('INSERT INTO apartados (nombre) VALUES (?)', [nombre])).lastInsertRowId;
+  await db.runAsync('UPDATE apartados SET nombre = ? WHERE id = ?', [nombre, id]);
+  return id;
+}
+
+/** Borra el apartado con todos sus movimientos, de todas las monedas. */
+export async function borrarApartado(db: SQLiteDatabase, id: number) {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM movimientos WHERE apartado = ?', [id]);
+    await db.runAsync('DELETE FROM apartados WHERE id = ?', [id]);
+  });
+}
+
 export async function guardar(db: SQLiteDatabase, m: Omit<Movimiento, 'id'> & { id?: number }) {
-  const valores = [m.tipo, m.monto, m.fecha, m.nota, m.cuenta, m.persona, m.prestamo_id];
+  const valores = [m.tipo, m.monto, m.fecha, m.nota, m.cuenta, m.persona, m.prestamo_id, m.categoria, m.apartado];
   if (m.id === undefined) {
     await db.runAsync(
-      'INSERT INTO movimientos (tipo, monto, fecha, nota, cuenta, persona, prestamo_id, moneda) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO movimientos (tipo, monto, fecha, nota, cuenta, persona, prestamo_id, categoria, apartado, moneda) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [...valores, m.moneda],
     );
   } else {
     await db.runAsync(
-      'UPDATE movimientos SET tipo = ?, monto = ?, fecha = ?, nota = ?, cuenta = ?, persona = ?, prestamo_id = ? WHERE id = ?',
+      'UPDATE movimientos SET tipo = ?, monto = ?, fecha = ?, nota = ?, cuenta = ?, persona = ?, prestamo_id = ?, categoria = ?, apartado = ? WHERE id = ?',
       [...valores, m.id],
     );
   }
@@ -88,6 +116,11 @@ export async function guardar(db: SQLiteDatabase, m: Omit<Movimiento, 'id'> & { 
 /** Borra el movimiento. Si es un préstamo, también sus abonos, para que no queden huérfanos. */
 export async function borrar(db: SQLiteDatabase, id: number) {
   await db.runAsync('DELETE FROM movimientos WHERE id = ?1 OR prestamo_id = ?1', [id]);
+}
+
+/** Borra todos los movimientos de todas las monedas y apartados. Los apartados se quedan, vacíos. */
+export async function borrarTodo(db: SQLiteDatabase) {
+  await db.runAsync('DELETE FROM movimientos');
 }
 
 /** Cada préstamo con lo que ya se abonó y lo que falta. */
@@ -167,6 +200,15 @@ export function calcular(movimientos: Movimiento[], desde: string, hasta: string
     }
   }
   return { puntos, ganado, gastado };
+}
+
+/** Lo ganado (`entrada`) o gastado (`salida`) entre `desde` y `hasta`, por categoría y de mayor a menor. Suma lo mismo que `calcular`. */
+export function porCategoria(movimientos: Movimiento[], desde: string, hasta: string, tipo: Tipo): [string, number][] {
+  const suma = new Map<string, number>();
+  for (const m of movimientos) {
+    if (m.cuenta && m.tipo === tipo && m.fecha >= desde && m.fecha <= hasta) suma.set(m.categoria, (suma.get(m.categoria) ?? 0) + m.monto);
+  }
+  return [...suma].sort((a, b) => b[1] - a[1]);
 }
 
 /**

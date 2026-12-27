@@ -2,24 +2,28 @@ import { SQLiteProvider, useSQLiteContext, type SQLiteDatabase } from 'expo-sqli
 import Storage from 'expo-sqlite/kv-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, Animated, FlatList, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Alert, Animated, FlatList, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Circle, Path } from 'react-native-svg';
+import { Ajustes } from './src/Ajustes';
+import { EditarApartado } from './src/Apartado';
 import { animar } from './src/animar';
-import { aFecha, aTexto, calcular, deFecha, inicioDe, listar, migrar, MONEDAS, monedaDePais, prestamos, type Moneda, type Movimiento, type Tipo } from './src/datos';
+import { aFecha, aTexto, calcular, deFecha, inicioDe, borrarTodo, listar, listarApartados, migrar, MONEDAS, monedaDePais, porCategoria, prestamos, type Apartado, type Moneda, type Movimiento, type Tipo } from './src/datos';
 import { Flecha } from './src/Flecha';
 import { Formulario } from './src/Formulario';
 import { Grafica } from './src/Grafica';
 import { Monedas } from './src/Monedas';
 import { Rango } from './src/Rango';
+import { Resumen } from './src/Resumen';
 import { color } from './src/tema';
-import { idioma, pais, t } from './src/textos';
+import { elegirIdioma, idiomaElegido, pais, t, type Idioma } from './src/textos';
 import { BotonVidrio, Vidrio } from './src/Vidrio';
 
 const DIAS = { '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
 type Periodo = keyof typeof DIAS | 'ALL' | { desde: string; hasta: string };
 
 const fechaCorta = (fecha: string) =>
-  deFecha(fecha).toLocaleDateString(idioma, { month: 'short', day: 'numeric', year: 'numeric' });
+  deFecha(fecha).toLocaleDateString(t.locale, { month: 'short', day: 'numeric', year: 'numeric' });
 
 /**
  * Prepara la base y, la primera vez, elige la moneda: la del país del teléfono.
@@ -34,17 +38,19 @@ async function iniciar(db: SQLiteDatabase) {
 }
 
 export default function App() {
+  // Al cambiar el idioma el inicio se monta de nuevo (otra `key`), para que todo se pinte con los textos nuevos.
+  const [idioma, setIdioma] = useState(idiomaElegido);
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
       <SQLiteProvider databaseName="glicash.db" onInit={iniciar}>
-        <Inicio />
+        <Inicio key={idioma ?? 'auto'} alElegirIdioma={(nuevo) => { elegirIdioma(nuevo); setIdioma(nuevo); }} />
       </SQLiteProvider>
     </SafeAreaProvider>
   );
 }
 
-function Inicio() {
+function Inicio({ alElegirIdioma }: { alElegirIdioma: (idioma: Idioma | null) => void }) {
   const db = useSQLiteContext();
   const margen = useSafeAreaInsets();
   // La moneda elegida se recuerda entre aperturas; todo lo que se ve en pantalla es de esa moneda.
@@ -52,19 +58,26 @@ function Inicio() {
     const guardada = Storage.getItemSync('moneda');
     return guardada !== null && guardada in MONEDAS ? (guardada as Moneda) : 'USD';
   });
+  // Lo mismo con el apartado: cada uno es una pantalla con sus propios movimientos.
+  const [apartado, setApartado] = useState(() => Number(Storage.getItemSync('apartado') ?? 1));
+  const [apartados, setApartados] = useState<Apartado[]>([]);
   const [movimientos, setMovimientos] = useState<Movimiento[]>();
   const [periodo, setPeriodo] = useState<Periodo>('90D');
   const [metrica, setMetrica] = useState<'saldo' | 'ganado'>('saldo');
   const [elegido, setElegido] = useState<number>(); // punto señalado en la gráfica
-  const [abierto, setAbierto] = useState<Movimiento | { nuevo: Tipo; prestamo?: number } | 'rango' | 'monedas'>();
+  const [abierto, setAbierto] = useState<Movimiento | { nuevo: Tipo; prestamo?: number } | { resumen: Tipo } | { editar: Apartado | null } | 'rango' | 'monedas' | 'ajustes'>();
 
   const cargar = useCallback(async () => {
     try {
-      setMovimientos(await listar(db, moneda));
+      const lista = await listarApartados(db);
+      setApartados(lista);
+      // Si el apartado recordado ya no existe (se borró), se pasa al primero y esto vuelve a correr.
+      if (!lista.some((a) => a.id === apartado)) return setApartado(lista[0].id);
+      setMovimientos(await listar(db, moneda, apartado));
     } catch (e) {
       Alert.alert(t.error, String(e));
     }
-  }, [db, moneda]);
+  }, [db, moneda, apartado]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -88,9 +101,11 @@ function Inicio() {
   const tituloDe = (m: Movimiento) =>
     m.persona !== null ? t.loanTo(m.persona)
     : m.prestamo_id !== null ? t.repaymentFrom(personaDe.get(m.prestamo_id) ?? '?')
-    : m.nota || t.type[m.tipo];
+    : m.nota || m.categoria || t.type[m.tipo];
   const detalleDe = (m: Movimiento) =>
-    m.persona !== null || m.prestamo_id !== null ? m.nota : m.cuenta === 0 ? t.notCounted[m.tipo] : '';
+    m.persona !== null || m.prestamo_id !== null ? m.nota
+    : m.cuenta === 0 ? t.notCounted[m.tipo]
+    : m.nota ? m.categoria : '';
 
   const dinero = (centavos: number) => aTexto(centavos, moneda);
   const cambiarMoneda = (nueva: Moneda) => {
@@ -101,14 +116,54 @@ function Inicio() {
     setMovimientos(undefined); // pantalla vacía un instante: evita ver los movimientos de la otra moneda con el símbolo nuevo
     setMoneda(nueva);
   };
+  const cambiarApartado = (nuevo: number) => {
+    Storage.setItemSync('apartado', String(nuevo));
+    setElegido(undefined);
+    setMovimientos(undefined);
+    setApartado(nuevo);
+  };
+  const vaciar = async () => {
+    try {
+      await borrarTodo(db);
+      setAbierto(undefined);
+      setElegido(undefined);
+      await cargar();
+    } catch (e) {
+      Alert.alert(t.error, String(e));
+    }
+  };
   const dia = elegido === undefined ? undefined : puntos[elegido];
+  // Tipo del movimiento que está en el formulario, si hay uno abierto.
+  const tipoAbierto = typeof abierto !== 'object' || 'resumen' in abierto || 'editar' in abierto ? undefined : 'nuevo' in abierto ? abierto.nuevo : abierto.tipo;
   const [tu, nombre] = t.title[metrica];
   const cuando =
     typeof periodo === 'object' ? t.between(fechaCorta(desde), fechaCorta(hasta))
     : periodo === 'ALL' ? t.overAll : t.over(t.periods[periodo]);
 
   const encabezado = (
-    <View style={{ paddingTop: margen.top + 20 }}>
+    <View style={{ paddingTop: margen.top + 12 }}>
+      {/* Barra de apartados: tocar uno lo abre; tocar el que ya está abierto (o dejarlo presionado) lo edita. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.apartados} accessibilityRole="tablist">
+        {apartados.map((a) => {
+          const activo = a.id === apartado;
+          return (
+            <Pressable
+              key={a.id} style={({ pressed }) => [s.apartado, activo && s.apartadoActivo, pressed && { opacity: 0.6 }]}
+              onPress={() => (activo ? setAbierto({ editar: a }) : cambiarApartado(a.id))} onLongPress={() => setAbierto({ editar: a })}
+              accessibilityRole="tab" accessibilityState={{ selected: activo }} accessibilityHint={activo ? t.sectionHint : undefined}
+            >
+              <Text style={[s.apartadoTexto, activo && { color: '#fff' }]} numberOfLines={1}>{a.nombre || t.mainSection}</Text>
+            </Pressable>
+          );
+        })}
+        <Pressable
+          style={({ pressed }) => [s.apartado, pressed && { opacity: 0.6 }]} onPress={() => setAbierto({ editar: null })}
+          accessibilityRole="button" accessibilityLabel={t.newSection}
+        >
+          <Text style={s.apartadoTexto}>+</Text>
+        </Pressable>
+      </ScrollView>
+
       <View style={s.resumen}>
         <View style={s.cabecera}>
           <Pressable
@@ -120,18 +175,32 @@ function Inicio() {
               {dia ? fechaCorta(dia.fecha) : <>{tu}<Text style={s.subrayado}>{nombre}</Text>{cuando}</>}
             </Text>
           </Pressable>
-          <Pressable
-            style={({ pressed }) => [s.moneda, pressed && { opacity: 0.6 }]} onPress={() => setAbierto('monedas')}
-            accessibilityRole="button" accessibilityLabel={`${t.currency}: ${t.currencies[moneda]}`} hitSlop={10}
-          >
-            <Text style={s.monedaTexto}>{moneda}</Text>
-          </Pressable>
+          <View style={s.controles}>
+            <Pressable
+              style={({ pressed }) => [s.moneda, pressed && { opacity: 0.6 }]} onPress={() => setAbierto('monedas')}
+              accessibilityRole="button" accessibilityLabel={`${t.currency}: ${t.currencies[moneda]}`}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 4 }}
+            >
+              <Text style={s.monedaTexto}>{moneda}</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [s.moneda, s.ajustes, pressed && { opacity: 0.6 }]} onPress={() => setAbierto('ajustes')}
+              accessibilityRole="button" accessibilityLabel={t.settings}
+              hitSlop={{ top: 10, bottom: 10, left: 4, right: 10 }}
+            >
+              <Svg width={16} height={16} viewBox="0 0 16 16" stroke={color.texto} strokeWidth={1.5} strokeLinecap="round">
+                <Path d="M1.5 4.5h13M1.5 11.5h13" />
+                <Circle cx={10.5} cy={4.5} r={2} fill={color.tarjeta} />
+                <Circle cx={5.5} cy={11.5} r={2} fill={color.tarjeta} />
+              </Svg>
+            </Pressable>
+          </View>
         </View>
         <View style={s.cifras}>
           <Total moneda={moneda} centavos={(dia ?? puntos[puntos.length - 1])[metrica]} fijo={dia !== undefined} />
           <View style={s.pildoras}>
-            <Pildora moneda={moneda} tipo="entrada" etiqueta={t.earned} centavos={ganado} />
-            <Pildora moneda={moneda} tipo="salida" etiqueta={t.spent} centavos={-gastado} />
+            <Pildora moneda={moneda} tipo="entrada" etiqueta={t.earned} centavos={ganado} onPress={() => setAbierto({ resumen: 'entrada' })} />
+            <Pildora moneda={moneda} tipo="salida" etiqueta={t.spent} centavos={-gastado} onPress={() => setAbierto({ resumen: 'salida' })} />
           </View>
         </View>
       </View>
@@ -226,10 +295,27 @@ function Inicio() {
         />
       ) : abierto === 'monedas' ? (
         <Monedas moneda={moneda} alElegir={cambiarMoneda} alCerrar={() => setAbierto(undefined)} />
+      ) : abierto === 'ajustes' ? (
+        <Ajustes
+          alElegirIdioma={(idioma) => { setAbierto(undefined); alElegirIdioma(idioma); }}
+          alBorrarTodo={vaciar} alCerrar={() => setAbierto(undefined)}
+        />
+      ) : abierto && 'editar' in abierto ? (
+        <EditarApartado
+          apartado={abierto.editar} borrable={apartados.length > 1}
+          alCambiar={(id) => { setAbierto(undefined); if (id !== undefined && id !== apartado) cambiarApartado(id); else cargar(); }}
+          alCerrar={() => setAbierto(undefined)}
+        />
+      ) : abierto && 'resumen' in abierto ? (
+        <Resumen
+          tipo={abierto.resumen} moneda={moneda} periodo={`${fechaCorta(desde)} – ${fechaCorta(hasta)}`}
+          filas={porCategoria(movimientos, desde, hasta, abierto.resumen)} alCerrar={() => setAbierto(undefined)}
+        />
       ) : abierto && (
         <Formulario
-          moneda={moneda}
-          tipo={'nuevo' in abierto ? abierto.nuevo : abierto.tipo}
+          moneda={moneda} apartado={apartado}
+          tipo={tipoAbierto!}
+          categorias={[...new Set(movimientos.filter((m) => m.tipo === tipoAbierto && m.categoria).map((m) => m.categoria))].slice(0, 12)}
           movimiento={'nuevo' in abierto ? undefined : abierto}
           prestamos={deudas}
           prestamoInicial={'nuevo' in abierto ? abierto.prestamo : undefined}
@@ -287,24 +373,34 @@ function Aparecer({ orden, children }: { orden: number; children: ReactNode }) {
 
 const fila = ({ pressed }: { pressed: boolean }): ViewStyle[] => [s.fila, pressed ? { opacity: 0.5 } : {}];
 
-function Pildora({ moneda, tipo, etiqueta, centavos }: { moneda: Moneda; tipo: 'entrada' | 'salida'; etiqueta: string; centavos: number }) {
+/** Lo ganado o lo gastado en el periodo; al tocarla se abre el desglose por categoría. */
+function Pildora({ moneda, tipo, etiqueta, centavos, onPress }: { moneda: Moneda; tipo: Tipo; etiqueta: string; centavos: number; onPress: () => void }) {
   const texto = aTexto(useConteo(centavos), moneda);
   return (
-    <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${aTexto(centavos, moneda)}`}>
+    <Pressable
+      style={({ pressed }) => [s.pildora, { backgroundColor: color[`${tipo}Fondo`] }, pressed && { opacity: 0.6 }]} onPress={onPress} hitSlop={{ top: 8, bottom: 8 }}
+      accessibilityRole="button" accessibilityLabel={`${etiqueta} ${aTexto(centavos, moneda)}`} accessibilityHint={t.byCategoryHint}
+    >
       <Flecha tipo={tipo} color={color[tipo]} />
-      <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{etiqueta} {texto}</Text>
-    </View>
+      <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{etiqueta} {texto} ›</Text>
+    </Pressable>
   );
 }
 
 const s = StyleSheet.create({
   flex: { flex: 1 },
   pantalla: { flex: 1, backgroundColor: color.fondo },
+  apartados: { gap: 8, paddingHorizontal: 16, marginBottom: 18 },
+  apartado: { height: 36, maxWidth: 200, justifyContent: 'center', borderRadius: 18, paddingHorizontal: 16, backgroundColor: color.tarjeta, borderWidth: 1, borderColor: color.borde },
+  apartadoActivo: { backgroundColor: color.acento, borderColor: color.acento },
+  apartadoTexto: { color: color.suave, fontSize: 15, fontWeight: '600' },
   resumen: { paddingHorizontal: 20, marginBottom: 12 },
   cabecera: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
   encoge: { flexShrink: 1 },
   titulo: { color: color.texto, fontSize: 20, fontWeight: '500' },
   moneda: { height: 30, borderRadius: 15, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: color.tarjeta, borderWidth: 1, borderColor: color.borde },
+  ajustes: { width: 30, paddingHorizontal: 0, alignItems: 'center' },
+  controles: { flexDirection: 'row', gap: 8 },
   monedaTexto: { color: color.texto, fontSize: 14, fontWeight: '600' },
   subrayado: { textDecorationLine: 'underline' },
   // Si las cifras no caben en una línea, las píldoras bajan.
@@ -312,7 +408,7 @@ const s = StyleSheet.create({
   total: { flexDirection: 'row', alignItems: 'flex-start' },
   entero: { color: color.texto, fontSize: 38, lineHeight: 44, fontVariant: ['tabular-nums'] },
   centavos: { color: color.texto, fontSize: 20, lineHeight: 28, fontWeight: '500', fontVariant: ['tabular-nums'] },
-  pildoras: { flexDirection: 'row', gap: 8 },
+  pildoras: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, maxWidth: '100%' }, // con cifras largas la segunda baja de renglón
   pildora: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, borderRadius: 17, paddingHorizontal: 12 },
   pildoraTexto: { fontSize: 15, fontWeight: '500', fontVariant: ['tabular-nums'] },
   periodos: { flexDirection: 'row', marginHorizontal: 16, marginTop: -28, height: 52, borderRadius: 26, padding: 4 },

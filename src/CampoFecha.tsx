@@ -2,7 +2,7 @@ import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/d
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { aFecha, deFecha } from './datos';
 import { color } from './tema';
-import { idioma } from './textos';
+import { t } from './textos';
 
 type Props = { etiqueta: string; fecha: string; alCambiar: (fecha: string) => void };
 
@@ -20,12 +20,12 @@ export function CampoFecha({ etiqueta, fecha, alCambiar }: Props) {
       <Text style={s.texto}>{etiqueta}</Text>
       {Platform.OS === 'ios' ? (
         <DateTimePicker
-          {...comun} display="compact" locale={idioma} themeVariant="dark" accentColor={color.linea}
+          {...comun} display="compact" locale={t.locale} themeVariant="dark" accentColor={color.linea}
           accessibilityLabel={etiqueta}
         />
       ) : (
         <Pressable hitSlop={12} accessibilityRole="button" onPress={() => DateTimePickerAndroid.open(comun)}>
-          <Text style={s.enlace}>{value.toLocaleDateString(idioma, { dateStyle: 'medium' })}</Text>
+          <Text style={s.enlace}>{value.toLocaleDateString(t.locale, { dateStyle: 'medium' })}</Text>
         </Pressable>
       )}
     </View>

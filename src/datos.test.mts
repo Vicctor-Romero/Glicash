@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { aCentavos, aFecha, aTexto, calcular, deFecha, inicioDe, MIGRACIONES, monedaDePais, prestamos, trazo, type Movimiento } from './datos.ts';
+import { aCentavos, aFecha, aTexto, calcular, deFecha, inicioDe, MIGRACIONES, monedaDePais, porCategoria, prestamos, trazo, type Movimiento } from './datos.ts';
 
 test('montos', () => {
   const casos: [string, number | null][] = [
@@ -31,7 +31,8 @@ test('la base migra versión por versión y rechaza datos inválidos', () => {
   db.exec(MIGRACIONES[0]);
   db.exec("INSERT INTO movimientos (moneda, tipo, monto, fecha) VALUES ('USD', 'entrada', 500, '2026-12-01')"); // dato de la versión 1
   for (const sql of MIGRACIONES.slice(1)) db.exec(sql);
-  assert.deepEqual({ ...db.prepare('SELECT persona, prestamo_id, monto FROM movimientos').get() }, { persona: null, prestamo_id: null, monto: 500 });
+  assert.deepEqual({ ...db.prepare('SELECT persona, prestamo_id, categoria, apartado, monto FROM movimientos').get() }, { persona: null, prestamo_id: null, categoria: '', apartado: 1, monto: 500 });
+  assert.deepEqual(db.prepare('SELECT * FROM apartados').all().map((f) => ({ ...f })), [{ id: 1, nombre: '' }]); // lo que ya había queda en el primer apartado
 
   const meter = db.prepare("INSERT INTO movimientos (moneda, tipo, monto, fecha, persona) VALUES (?, 'salida', ?, '2026-12-01', 'Ana')");
   meter.run('USD', 1);
@@ -45,7 +46,7 @@ test('la base migra versión por versión y rechaza datos inválidos', () => {
 });
 
 const mov = (tipo: 'entrada' | 'salida', monto: number, fecha: string, cuenta: 0 | 1 = 1): Movimiento =>
-  ({ id: 0, moneda: 'USD', nota: '', tipo, monto, fecha, cuenta, persona: null, prestamo_id: null });
+  ({ id: 0, moneda: 'USD', nota: '', categoria: '', apartado: 1, tipo, monto, fecha, cuenta, persona: null, prestamo_id: null });
 
 test('saldo, ganado y gastado por periodo', () => {
   const movs = [
@@ -70,6 +71,10 @@ test('saldo, ganado y gastado por periodo', () => {
       { fecha: '2026-12-04', saldo: 47950, ganado: 20050 },
     ],
   });
+  // Por categoría: solo lo que cuenta y cae en el periodo; suma lo mismo que `ganado`.
+  const conCategoria = movs.map((m, i) => ({ ...m, categoria: ['', 'Propinas', 'Sueldo', 'Comida', 'Banco', 'Propinas', 'Propinas'][i] }));
+  assert.deepEqual(porCategoria(conCategoria, '2026-12-01', '2026-12-04', 'entrada'), [['Propinas', 12050], ['Sueldo', 8000]]);
+  assert.deepEqual(porCategoria(conCategoria, '2026-12-01', '2026-12-04', 'salida'), [['Comida', 2000]]);
   // Entrada y salida el mismo día: la línea sube y baja. Dentro del día manda el orden de registro (id).
   const hoy = [{ ...mov('salida', 4000, '2026-12-01'), id: 2 }, { ...mov('entrada', 10000, '2026-12-01'), id: 1 }];
   assert.deepEqual(calcular(hoy, '2026-12-01', '2026-12-01').puntos.map((p) => p.saldo), [0, 10000, 6000]);

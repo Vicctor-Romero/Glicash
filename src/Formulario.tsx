@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CampoFecha } from './CampoFecha';
 import { aCentavos, aFecha, aTexto, borrar, guardar, type Moneda, type Movimiento, type Prestamo, type Tipo } from './datos';
-import { Hoja } from './Hoja';
+import { Hoja, Opcion } from './Hoja';
 import { color } from './tema';
 import { t } from './textos';
 
@@ -12,15 +12,17 @@ const CLASES: Record<Tipo, Clase[]> = { entrada: ['normal', 'abono', 'otro'], sa
 
 type Props = {
   moneda: Moneda;
+  apartado: number; // donde se guarda uno nuevo; al editar se queda en el suyo
   tipo: Tipo;
   movimiento?: Movimiento; // sin él, se crea uno nuevo
   prestamos: Prestamo[];
+  categorias: string[]; // las que ya usó en este tipo de movimiento, para elegirlas con un toque
   prestamoInicial?: number; // abre directo en "abono" a este préstamo
   alCerrar: () => void;
   alCambiar: () => void;
 };
 
-export function Formulario({ moneda, tipo, movimiento, prestamos, prestamoInicial, alCerrar, alCambiar }: Props) {
+export function Formulario({ moneda, apartado, tipo, movimiento, prestamos, categorias, prestamoInicial, alCerrar, alCambiar }: Props) {
   const db = useSQLiteContext();
   const [clase, setClase] = useState<Clase>(
     movimiento?.persona != null ? 'prestamo'
@@ -33,6 +35,7 @@ export function Formulario({ moneda, tipo, movimiento, prestamos, prestamoInicia
     return centavos ? (centavos / 100).toFixed(2) : '';
   });
   const [nota, setNota] = useState(movimiento?.nota ?? '');
+  const [categoria, setCategoria] = useState(movimiento?.categoria ?? '');
   const [fecha, setFecha] = useState(movimiento?.fecha ?? aFecha(new Date()));
   const [persona, setPersona] = useState(movimiento?.persona ?? '');
   const [prestamoId, setPrestamoId] = useState(movimiento?.prestamo_id ?? prestamoInicial);
@@ -66,6 +69,8 @@ export function Formulario({ moneda, tipo, movimiento, prestamos, prestamoInicia
     ejecutar(() =>
       guardar(db, {
         id: movimiento?.id, moneda, tipo, monto: centavos, fecha, nota: nota.trim(),
+        categoria: clase === 'normal' ? categoria.trim() : '',
+        apartado: movimiento?.apartado ?? apartado,
         cuenta: clase === 'normal' ? 1 : 0,
         persona: clase === 'prestamo' ? persona.trim() : null,
         prestamo_id: clase === 'abono' ? prestamoId! : null,
@@ -144,20 +149,36 @@ export function Formulario({ moneda, tipo, movimiento, prestamos, prestamoInicia
           {abiertos.length === 0 && <Text style={s.vacio}>{t.noLoans}</Text>}
           <View accessibilityRole="radiogroup">
             {abiertos.map((p) => (
-              <Pressable
-                key={p.id}
-                onPress={() => elegirPrestamo(p)}
-                disabled={fijo}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: p.id === prestamoId }}
-                style={[s.prestamo, p.id === prestamoId && { backgroundColor: color.entradaFondo, borderColor: color.entrada }]}
-              >
-                <Text style={s.prestamoNombre} numberOfLines={1}>{p.persona}</Text>
-                <Text style={s.prestamoResta}>{t.left(aTexto(p.resta, moneda))}</Text>
-              </Pressable>
+              <Opcion
+                key={p.id} texto={p.persona} detalle={t.left(aTexto(p.resta, moneda))}
+                elegida={p.id === prestamoId} onPress={() => elegirPrestamo(p)} disabled={fijo}
+              />
             ))}
           </View>
           {error === 'prestamo' && <Text style={s.error} accessibilityLiveRegion="polite">{t.loanMissing}</Text>}
+        </>
+      )}
+
+      {clase === 'normal' && (
+        <>
+          <Text style={s.etiqueta}>{t.category}</Text>
+          <TextInput
+            style={s.campo}
+            value={categoria}
+            onChangeText={setCategoria}
+            keyboardAppearance="dark" autoCapitalize="sentences"
+            placeholder={t.categoryPlaceholder} placeholderTextColor={color.suave}
+            accessibilityLabel={t.category}
+            maxLength={30}
+          />
+          {/* ponytail: sin pantalla para administrar categorías; se escriben y las ya usadas quedan a un toque */}
+          <View style={s.usadas}>
+            {categorias.filter((c) => c !== categoria.trim()).map((c) => (
+              <Pressable key={c} style={s.usada} onPress={() => setCategoria(c)} accessibilityRole="button">
+                <Text style={s.usadaTexto} numberOfLines={1}>{c}</Text>
+              </Pressable>
+            ))}
+          </View>
         </>
       )}
 
@@ -194,9 +215,9 @@ const s = StyleSheet.create({
   monto: { fontSize: 34, fontWeight: '500', fontVariant: ['tabular-nums'] },
   error: { color: color.salida, fontSize: 15, marginTop: 6 },
   vacio: { color: color.suave, fontSize: 16 },
-  prestamo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 52, paddingHorizontal: 14, marginBottom: 8, borderRadius: 14, borderWidth: 1, borderColor: color.borde, backgroundColor: color.tarjeta },
-  prestamoNombre: { flexShrink: 1, fontSize: 17, color: color.texto },
-  prestamoResta: { fontSize: 15, color: color.suave, fontVariant: ['tabular-nums'] },
+  usadas: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  usada: { height: 36, maxWidth: '100%', justifyContent: 'center', borderRadius: 18, paddingHorizontal: 14, backgroundColor: color.tarjeta, borderWidth: 1, borderColor: color.borde },
+  usadaTexto: { fontSize: 15, color: color.texto },
   borrar: { marginTop: 28, minHeight: 48, justifyContent: 'center', alignItems: 'center' },
   borrarTexto: { fontSize: 17, color: color.salida, fontWeight: '600' },
 });

@@ -1,9 +1,11 @@
+import Storage from 'expo-sqlite/kv-store';
 import { I18nManager, Platform, Settings } from 'react-native';
 import type { Moneda } from './datos';
 
 // All user-facing text lives here.
-// To add a language: copy `es`, translate it, and add it to the choice of `t` and `idioma` at the bottom.
+// To add a language: copy `es`, translate it, and add it to `IDIOMAS` at the bottom and to the list in `Ajustes.tsx`.
 const en = {
+  locale: 'en-US', // how dates are written
   // Title above the total: [words before, the underlined word]
   title: { saldo: ['Your ', 'balance'], ganado: ['Your ', 'earnings'] },
   over: (period: string) => ` over ${period}`,
@@ -56,7 +58,14 @@ const en = {
   addRepayment: 'Add repayment',
   amount: 'Amount',
   note: 'Note (optional)',
-  notePlaceholder: 'Tips, food, gas…',
+  notePlaceholder: 'Anything you want to remember',
+  category: 'Category (optional)',
+  categoryPlaceholder: 'Type your own',
+  noCategory: 'No category',
+  byCategory: { entrada: 'Earned by category', salida: 'Spent by category' },
+  byCategoryHint: 'Shows it by category',
+  nothingInPeriod: 'Nothing in this period.',
+  close: 'Close',
   date: 'Date',
   notCounted: { entrada: 'Not counted as earnings', salida: 'Not counted as spending' },
   save: 'Save',
@@ -67,9 +76,26 @@ const en = {
   cannotUndo: 'This can’t be undone.',
   invalidAmount: 'Enter an amount greater than zero, like 85.50',
   error: 'Something went wrong',
+  settings: 'Settings',
+  language: 'Language',
+  languageAuto: 'Same as the phone',
+  deleteAll: 'Delete all data',
+  confirmDeleteAll: 'Delete all data?',
+  deleteAllHelp: 'Every transaction and loan, in every currency and section, will be deleted. This can’t be undone.',
+  mainSection: 'Main',
+  newSection: 'New section',
+  editSection: 'Edit section',
+  sectionName: 'Name',
+  sectionPlaceholder: 'Rentals, shop, savings…',
+  sectionHelp: 'Each section has its own balance, chart, transactions and loans.',
+  sectionNameMissing: 'Enter a name',
+  sectionHint: 'Tap again to rename or delete it',
+  deleteSection: 'Delete section',
+  confirmDeleteSection: (name: string) => `Delete ${name} and all its transactions?`,
 };
 
 const es: typeof en = {
+  locale: 'es-MX',
   title: { saldo: ['Tu ', 'saldo'], ganado: ['Tus ', 'ganancias'] },
   over: (period) => ` en ${period}`,
   overAll: ' desde el inicio',
@@ -121,7 +147,14 @@ const es: typeof en = {
   addRepayment: 'Abonar',
   amount: 'Monto',
   note: 'Nota (opcional)',
-  notePlaceholder: 'Propinas, comida, gasolina…',
+  notePlaceholder: 'Lo que quieras recordar',
+  category: 'Categoría (opcional)',
+  categoryPlaceholder: 'Escribe la tuya',
+  noCategory: 'Sin categoría',
+  byCategory: { entrada: 'Ganado por categoría', salida: 'Gastado por categoría' },
+  byCategoryHint: 'Lo muestra por categoría',
+  nothingInPeriod: 'Nada en este periodo.',
+  close: 'Cerrar',
   date: 'Fecha',
   notCounted: { entrada: 'No cuenta como ganancia', salida: 'No cuenta como gasto' },
   save: 'Guardar',
@@ -132,19 +165,52 @@ const es: typeof en = {
   cannotUndo: 'No se puede deshacer.',
   invalidAmount: 'Escribe un monto mayor que cero, como 85.50',
   error: 'Algo salió mal',
+  settings: 'Configuración',
+  language: 'Idioma',
+  languageAuto: 'El del teléfono',
+  deleteAll: 'Borrar todos los datos',
+  confirmDeleteAll: '¿Borrar todos los datos?',
+  deleteAllHelp: 'Se borrarán todos los movimientos y préstamos, de todas las monedas y apartados. No se puede deshacer.',
+  mainSection: 'Principal',
+  newSection: 'Nuevo apartado',
+  editSection: 'Editar apartado',
+  sectionName: 'Nombre',
+  sectionPlaceholder: 'Rentas, tienda, ahorro…',
+  sectionHelp: 'Cada apartado lleva su propio saldo, gráfica, movimientos y préstamos.',
+  sectionNameMissing: 'Escribe un nombre',
+  sectionHint: 'Toca de nuevo para cambiarle el nombre o borrarlo',
+  deleteSection: 'Borrar apartado',
+  confirmDeleteSection: (name) => `¿Borrar ${name} y todos sus movimientos?`,
 };
 
-// El idioma es el del teléfono: español si está en español, inglés en cualquier otro caso.
-// ponytail: se lee con lo que ya trae React Native (expo-localization pediría otro build) y no hay selector dentro de la app.
+// El idioma es el que se elige en Configuración; si no se eligió ninguno, el del teléfono:
+// español si está en español, inglés en cualquier otro caso.
+// ponytail: el del teléfono se lee con lo que ya trae React Native (expo-localization pediría otro build).
 // Las cifras siguen con el formato 1,234.50 en ambos idiomas, que es el de México y Estados Unidos.
-const delTelefono: unknown =
+const IDIOMAS = { en, es };
+export type Idioma = keyof typeof IDIOMAS;
+
+const lengua: unknown =
   Platform.OS === 'ios' ? (Settings.get('AppleLanguages') as unknown[] | undefined)?.[0]
   : I18nManager.getConstants().localeIdentifier;
-const enEspanol = typeof delTelefono === 'string' && delTelefono.toLowerCase().startsWith('es');
+const delTelefono: Idioma = typeof lengua === 'string' && lengua.toLowerCase().startsWith('es') ? 'es' : 'en';
 
-export const idioma = enEspanol ? 'es-MX' : 'en-US'; // para escribir las fechas
+/** El idioma elegido en Configuración, o null si sigue al teléfono. */
+export function idiomaElegido(): Idioma | null {
+  const guardado = Storage.getItemSync('idioma');
+  return guardado === 'en' || guardado === 'es' ? guardado : null;
+}
+
+// Un solo objeto que se rellena con el idioma en uso: quien ya lo importó ve los textos nuevos al volver a pintar.
+export const t = { ...IDIOMAS[idiomaElegido() ?? delTelefono] };
+
+/** Guarda el idioma (null: el del teléfono) y cambia los textos. Hay que volver a pintar la pantalla después. */
+export function elegirIdioma(idioma: Idioma | null) {
+  if (idioma) Storage.setItemSync('idioma', idioma);
+  else Storage.removeItemSync('idioma');
+  Object.assign(t, IDIOMAS[idioma ?? delTelefono]);
+}
 
 // País del teléfono en dos letras (MX, US…) o undefined si no se sabe. De "es_MX", "en-US" o "zh-Hans_CN" sale MX, US y CN.
 const region: unknown = Platform.OS === 'ios' ? Settings.get('AppleLocale') : I18nManager.getConstants().localeIdentifier;
 export const pais = typeof region === 'string' ? /[_-]([A-Z]{2})(?![A-Za-z])/.exec(region)?.[1] : undefined;
-export const t = enEspanol ? es : en;
