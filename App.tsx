@@ -102,10 +102,10 @@ function Inicio() {
     setMoneda(nueva);
   };
   const dia = elegido === undefined ? undefined : puntos[elegido];
-  const nombre = metrica === 'saldo' ? t.balance : t.earnings;
+  const [tu, nombre] = t.title[metrica];
   const cuando =
     typeof periodo === 'object' ? t.between(fechaCorta(desde), fechaCorta(hasta))
-    : t.over(periodo === 'ALL' ? t.allTime : periodo);
+    : periodo === 'ALL' ? t.overAll : t.over(t.periods[periodo]);
 
   const encabezado = (
     <View style={{ paddingTop: margen.top + 20 }}>
@@ -117,7 +117,7 @@ function Inicio() {
             accessibilityRole="button" accessibilityHint={t.switchMetric} hitSlop={10}
           >
             <Text style={s.titulo}>
-              {dia ? fechaCorta(dia.fecha) : <>{t.your}<Text style={s.subrayado}>{nombre}</Text>{cuando}</>}
+              {dia ? fechaCorta(dia.fecha) : <>{tu}<Text style={s.subrayado}>{nombre}</Text>{cuando}</>}
             </Text>
           </Pressable>
           <Pressable
@@ -138,7 +138,7 @@ function Inicio() {
 
       <Grafica
         valores={valores} elegido={elegido} alElegir={setElegido}
-        descripcion={`${t.your}${nombre}${cuando}: ${dinero(valores[0])} – ${dinero(valores[valores.length - 1])}`}
+        descripcion={`${tu}${nombre}${cuando}: ${dinero(valores[0])} – ${dinero(valores[valores.length - 1])}`}
       />
 
       <Vidrio style={s.periodos}>
@@ -152,7 +152,7 @@ function Inicio() {
               style={[s.periodo, activo && s.periodoActivo]}
             >
               <Text style={[s.periodoTexto, activo && { color: '#fff' }]}>
-                {p === 'ALL' ? t.all : p === 'CUSTOM' ? t.custom : p}
+                {p === 'ALL' ? t.all : p === 'CUSTOM' ? t.custom : t.periods[p]}
               </Text>
             </Pressable>
           );

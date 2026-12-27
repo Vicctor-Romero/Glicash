@@ -2,15 +2,12 @@ import { I18nManager, Platform, Settings } from 'react-native';
 import type { Moneda } from './datos';
 
 // All user-facing text lives here.
-// To add a language: `const es: typeof en = { ... }`, then pick `t` and `idioma` from the device language.
-export const idioma = 'en-US';
-
+// To add a language: copy `es`, translate it, and add it to the choice of `t` and `idioma` at the bottom.
 const en = {
-  your: 'Your ',
-  balance: 'balance',
-  earnings: 'earnings',
+  // Title above the total: [words before, the underlined word]
+  title: { saldo: ['Your ', 'balance'], ganado: ['Your ', 'earnings'] },
   over: (period: string) => ` over ${period}`,
-  allTime: 'all time',
+  overAll: ' over all time',
   between: (from: string, to: string) => `, ${from} – ${to}`,
   switchMetric: 'Switches between balance and earnings',
   earned: 'Earned',
@@ -22,6 +19,7 @@ const en = {
     AUD: 'Australian dollar', BRL: 'Brazilian real', COP: 'Colombian peso', ARS: 'Argentine peso',
     PEN: 'Peruvian sol', GTQ: 'Guatemalan quetzal', DOP: 'Dominican peso', INR: 'Indian rupee', PHP: 'Philippine peso',
   } satisfies Record<Moneda, string>,
+  periods: { '7D': '7D', '30D': '30D', '90D': '90D', '1Y': '1Y' },
   all: 'All',
   custom: 'Custom',
   customTitle: 'Custom range',
@@ -71,8 +69,82 @@ const en = {
   error: 'Something went wrong',
 };
 
-export const t = en;
+const es: typeof en = {
+  title: { saldo: ['Tu ', 'saldo'], ganado: ['Tus ', 'ganancias'] },
+  over: (period) => ` en ${period}`,
+  overAll: ' desde el inicio',
+  between: (from, to) => `, ${from} – ${to}`,
+  switchMetric: 'Cambia entre saldo y ganancias',
+  earned: 'Ganado',
+  spent: 'Gastado',
+  currency: 'Moneda',
+  currencyHelp: 'Cada moneda lleva su propio saldo, gráfica y préstamos. No se convierte nada.',
+  currencies: {
+    USD: 'Dólar estadounidense', MXN: 'Peso mexicano', EUR: 'Euro', CAD: 'Dólar canadiense', GBP: 'Libra esterlina',
+    AUD: 'Dólar australiano', BRL: 'Real brasileño', COP: 'Peso colombiano', ARS: 'Peso argentino',
+    PEN: 'Sol peruano', GTQ: 'Quetzal guatemalteco', DOP: 'Peso dominicano', INR: 'Rupia india', PHP: 'Peso filipino',
+  },
+  periods: { '7D': '7D', '30D': '30D', '90D': '90D', '1Y': '1A' },
+  all: 'Todo',
+  custom: 'Rango',
+  customTitle: 'Rango de fechas',
+  from: 'Desde',
+  to: 'Hasta',
+  apply: 'Aplicar',
+  transactions: 'Movimientos',
+  empty: 'Aún no hay movimientos.\nToca Entrada y empieza con el efectivo que ya tienes (elige Otro).',
+  editTitle: 'Editar',
+  type: { entrada: 'Entrada', salida: 'Salida' },
+  kind: {
+    entrada: { normal: 'Ganancia', abono: 'Abono', otro: 'Otro' },
+    salida: { normal: 'Gasto', prestamo: 'Préstamo', otro: 'Otro' },
+  },
+  kindHelp: {
+    abono: 'Alguien te paga un préstamo. No cuenta como ganancia.',
+    prestamo: 'Dinero que prestas. No cuenta como gasto.',
+    otro: {
+      entrada: 'Efectivo que ya tenías. No cuenta como ganancia.',
+      salida: 'Dinero que solo moviste, como un depósito al banco. No cuenta como gasto.',
+    },
+  },
+  who: '¿A quién le prestas?',
+  whoPlaceholder: 'Nombre',
+  whoMissing: 'Escribe a quién le prestas',
+  whichLoan: '¿Cuál préstamo?',
+  noLoans: 'Nadie te debe dinero ahora.',
+  loanMissing: 'Elige el préstamo que te están pagando',
+  left: (amount) => `faltan ${amount}`,
+  leftOf: (left, total) => `faltan ${left} de ${total}`,
+  loanTo: (name) => `Préstamo a ${name}`,
+  repaymentFrom: (name) => `Abono de ${name}`,
+  owed: 'Te deben',
+  addRepayment: 'Abonar',
+  amount: 'Monto',
+  note: 'Nota (opcional)',
+  notePlaceholder: 'Propinas, comida, gasolina…',
+  date: 'Fecha',
+  notCounted: { entrada: 'No cuenta como ganancia', salida: 'No cuenta como gasto' },
+  save: 'Guardar',
+  cancel: 'Cancelar',
+  delete: 'Borrar',
+  confirmDelete: '¿Borrar este movimiento?',
+  confirmDeleteLoan: '¿Borrar este préstamo y sus abonos?',
+  cannotUndo: 'No se puede deshacer.',
+  invalidAmount: 'Escribe un monto mayor que cero, como 85.50',
+  error: 'Algo salió mal',
+};
+
+// El idioma es el del teléfono: español si está en español, inglés en cualquier otro caso.
+// ponytail: se lee con lo que ya trae React Native (expo-localization pediría otro build) y no hay selector dentro de la app.
+// Las cifras siguen con el formato 1,234.50 en ambos idiomas, que es el de México y Estados Unidos.
+const delTelefono: unknown =
+  Platform.OS === 'ios' ? (Settings.get('AppleLanguages') as unknown[] | undefined)?.[0]
+  : I18nManager.getConstants().localeIdentifier;
+const enEspanol = typeof delTelefono === 'string' && delTelefono.toLowerCase().startsWith('es');
+
+export const idioma = enEspanol ? 'es-MX' : 'en-US'; // para escribir las fechas
 
 // País del teléfono en dos letras (MX, US…) o undefined si no se sabe. De "es_MX", "en-US" o "zh-Hans_CN" sale MX, US y CN.
 const region: unknown = Platform.OS === 'ios' ? Settings.get('AppleLocale') : I18nManager.getConstants().localeIdentifier;
 export const pais = typeof region === 'string' ? /[_-]([A-Z]{2})(?![A-Za-z])/.exec(region)?.[1] : undefined;
+export const t = enEspanol ? es : en;
