@@ -1,3 +1,6 @@
+import { I18nManager, Platform, Settings } from 'react-native';
+import type { Moneda } from './datos';
+
 // All user-facing text lives here.
 // To add a language: `const es: typeof en = { ... }`, then pick `t` and `idioma` from the device language.
 export const idioma = 'en-US';
@@ -12,6 +15,13 @@ const en = {
   switchMetric: 'Switches between balance and earnings',
   earned: 'Earned',
   spent: 'Spent',
+  currency: 'Currency',
+  currencyHelp: 'Each currency keeps its own balance, chart and loans. Nothing is converted.',
+  currencies: {
+    USD: 'US dollar', MXN: 'Mexican peso', EUR: 'Euro', CAD: 'Canadian dollar', GBP: 'British pound',
+    AUD: 'Australian dollar', BRL: 'Brazilian real', COP: 'Colombian peso', ARS: 'Argentine peso',
+    PEN: 'Peruvian sol', GTQ: 'Guatemalan quetzal', DOP: 'Dominican peso', INR: 'Indian rupee', PHP: 'Philippine peso',
+  } satisfies Record<Moneda, string>,
   all: 'All',
   custom: 'Custom',
   customTitle: 'Custom range',
@@ -62,3 +72,7 @@ const en = {
 };
 
 export const t = en;
+
+// País del teléfono en dos letras (MX, US…) o undefined si no se sabe. De "es_MX", "en-US" o "zh-Hans_CN" sale MX, US y CN.
+const region: unknown = Platform.OS === 'ios' ? Settings.get('AppleLocale') : I18nManager.getConstants().localeIdentifier;
+export const pais = typeof region === 'string' ? /[_-]([A-Z]{2})(?![A-Za-z])/.exec(region)?.[1] : undefined;

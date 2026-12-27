@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { aCentavos, aFecha, aTexto, calcular, deFecha, inicioDe, MIGRACIONES, prestamos, trazo, type Movimiento } from './datos.ts';
+import { aCentavos, aFecha, aTexto, calcular, deFecha, inicioDe, MIGRACIONES, monedaDePais, prestamos, trazo, type Movimiento } from './datos.ts';
 
 test('montos', () => {
   const casos: [string, number | null][] = [
@@ -12,8 +12,11 @@ test('montos', () => {
     ['12,34,567', null], ['1234567890', null],
   ];
   for (const [texto, esperado] of casos) assert.equal(aCentavos(texto), esperado, `"${texto}"`);
-  assert.equal(aTexto(123450), '$1,234.50');
-  assert.equal(aTexto(-5), '-$0.05');
+  assert.equal(aTexto(123450, 'USD'), '$1,234.50');
+  assert.equal(aTexto(-5, 'MXN'), '-$0.05');
+  assert.equal(aTexto(99, 'EUR'), '€0.99');
+  assert.equal(aTexto(150000, 'PEN'), 'S/1,500.00');
+  assert.deepEqual(['MX', 'US', 'ES', 'JP', undefined].map(monedaDePais), ['MXN', 'USD', 'EUR', 'USD', 'USD']);
 });
 
 test('fechas en hora local', () => {

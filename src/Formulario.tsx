@@ -153,7 +153,7 @@ export function Formulario({ moneda, tipo, movimiento, prestamos, prestamoInicia
                 style={[s.prestamo, p.id === prestamoId && { backgroundColor: color.entradaFondo, borderColor: color.entrada }]}
               >
                 <Text style={s.prestamoNombre} numberOfLines={1}>{p.persona}</Text>
-                <Text style={s.prestamoResta}>{t.left(aTexto(p.resta))}</Text>
+                <Text style={s.prestamoResta}>{t.left(aTexto(p.resta, moneda))}</Text>
               </Pressable>
             ))}
           </View>

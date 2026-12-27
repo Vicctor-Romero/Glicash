@@ -1,20 +1,19 @@
-import { SQLiteProvider, useSQLiteContext } from 'expo-sqlite';
+import { SQLiteProvider, useSQLiteContext, type SQLiteDatabase } from 'expo-sqlite';
+import Storage from 'expo-sqlite/kv-store';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Animated, FlatList, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { animar } from './src/animar';
-import { aFecha, aTexto, calcular, deFecha, inicioDe, listar, migrar, prestamos, type Movimiento, type Tipo } from './src/datos';
+import { aFecha, aTexto, calcular, deFecha, inicioDe, listar, migrar, MONEDAS, monedaDePais, prestamos, type Moneda, type Movimiento, type Tipo } from './src/datos';
 import { Flecha } from './src/Flecha';
 import { Formulario } from './src/Formulario';
 import { Grafica } from './src/Grafica';
+import { Monedas } from './src/Monedas';
 import { Rango } from './src/Rango';
 import { color } from './src/tema';
-import { idioma, t } from './src/textos';
+import { idioma, pais, t } from './src/textos';
 import { BotonVidrio, Vidrio } from './src/Vidrio';
-
-// ponytail: una sola moneda por ahora; la base ya guarda la moneda de cada movimiento
-const MONEDA = 'USD';
 
 const DIAS = { '7D': 7, '30D': 30, '90D': 90, '1Y': 365 };
 type Periodo = keyof typeof DIAS | 'ALL' | { desde: string; hasta: string };
@@ -22,11 +21,23 @@ type Periodo = keyof typeof DIAS | 'ALL' | { desde: string; hasta: string };
 const fechaCorta = (fecha: string) =>
   deFecha(fecha).toLocaleDateString(idioma, { month: 'short', day: 'numeric', year: 'numeric' });
 
+/**
+ * Prepara la base y, la primera vez, elige la moneda: la del país del teléfono.
+ * Si ya hay movimientos (alguien que usaba la app cuando solo había dólares), la del último, para que no abra en una pantalla vacía.
+ * Después manda lo que el usuario elija.
+ */
+async function iniciar(db: SQLiteDatabase) {
+  await migrar(db);
+  if (Storage.getItemSync('moneda') !== null) return;
+  const ultimo = await db.getFirstAsync<{ moneda: string }>('SELECT moneda FROM movimientos ORDER BY id DESC LIMIT 1');
+  Storage.setItemSync('moneda', ultimo?.moneda ?? monedaDePais(pais));
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
-      <SQLiteProvider databaseName="glicash.db" onInit={migrar}>
+      <SQLiteProvider databaseName="glicash.db" onInit={iniciar}>
         <Inicio />
       </SQLiteProvider>
     </SafeAreaProvider>
@@ -36,19 +47,24 @@ export default function App() {
 function Inicio() {
   const db = useSQLiteContext();
   const margen = useSafeAreaInsets();
+  // La moneda elegida se recuerda entre aperturas; todo lo que se ve en pantalla es de esa moneda.
+  const [moneda, setMoneda] = useState<Moneda>(() => {
+    const guardada = Storage.getItemSync('moneda');
+    return guardada !== null && guardada in MONEDAS ? (guardada as Moneda) : 'USD';
+  });
   const [movimientos, setMovimientos] = useState<Movimiento[]>();
   const [periodo, setPeriodo] = useState<Periodo>('90D');
   const [metrica, setMetrica] = useState<'saldo' | 'ganado'>('saldo');
   const [elegido, setElegido] = useState<number>(); // punto señalado en la gráfica
-  const [abierto, setAbierto] = useState<Movimiento | { nuevo: Tipo; prestamo?: number } | 'rango'>();
+  const [abierto, setAbierto] = useState<Movimiento | { nuevo: Tipo; prestamo?: number } | 'rango' | 'monedas'>();
 
   const cargar = useCallback(async () => {
     try {
-      setMovimientos(await listar(db, MONEDA));
+      setMovimientos(await listar(db, moneda));
     } catch (e) {
       Alert.alert(t.error, String(e));
     }
-  }, [db]);
+  }, [db, moneda]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -76,6 +92,15 @@ function Inicio() {
   const detalleDe = (m: Movimiento) =>
     m.persona !== null || m.prestamo_id !== null ? m.nota : m.cuenta === 0 ? t.notCounted[m.tipo] : '';
 
+  const dinero = (centavos: number) => aTexto(centavos, moneda);
+  const cambiarMoneda = (nueva: Moneda) => {
+    setAbierto(undefined);
+    if (nueva === moneda) return;
+    Storage.setItemSync('moneda', nueva);
+    setElegido(undefined);
+    setMovimientos(undefined); // pantalla vacía un instante: evita ver los movimientos de la otra moneda con el símbolo nuevo
+    setMoneda(nueva);
+  };
   const dia = elegido === undefined ? undefined : puntos[elegido];
   const nombre = metrica === 'saldo' ? t.balance : t.earnings;
   const cuando =
@@ -85,26 +110,35 @@ function Inicio() {
   const encabezado = (
     <View style={{ paddingTop: margen.top + 20 }}>
       <View style={s.resumen}>
-        <Pressable
-          onPress={() => setMetrica(metrica === 'saldo' ? 'ganado' : 'saldo')}
-          accessibilityRole="button" accessibilityHint={t.switchMetric} hitSlop={10}
-        >
-          <Text style={s.titulo}>
-            {dia ? fechaCorta(dia.fecha) : <>{t.your}<Text style={s.subrayado}>{nombre}</Text>{cuando}</>}
-          </Text>
-        </Pressable>
+        <View style={s.cabecera}>
+          <Pressable
+            style={s.encoge}
+            onPress={() => setMetrica(metrica === 'saldo' ? 'ganado' : 'saldo')}
+            accessibilityRole="button" accessibilityHint={t.switchMetric} hitSlop={10}
+          >
+            <Text style={s.titulo}>
+              {dia ? fechaCorta(dia.fecha) : <>{t.your}<Text style={s.subrayado}>{nombre}</Text>{cuando}</>}
+            </Text>
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [s.moneda, pressed && { opacity: 0.6 }]} onPress={() => setAbierto('monedas')}
+            accessibilityRole="button" accessibilityLabel={`${t.currency}: ${t.currencies[moneda]}`} hitSlop={10}
+          >
+            <Text style={s.monedaTexto}>{moneda}</Text>
+          </Pressable>
+        </View>
         <View style={s.cifras}>
-          <Total centavos={(dia ?? puntos[puntos.length - 1])[metrica]} fijo={dia !== undefined} />
+          <Total moneda={moneda} centavos={(dia ?? puntos[puntos.length - 1])[metrica]} fijo={dia !== undefined} />
           <View style={s.pildoras}>
-            <Pildora tipo="entrada" etiqueta={t.earned} centavos={ganado} />
-            <Pildora tipo="salida" etiqueta={t.spent} centavos={-gastado} />
+            <Pildora moneda={moneda} tipo="entrada" etiqueta={t.earned} centavos={ganado} />
+            <Pildora moneda={moneda} tipo="salida" etiqueta={t.spent} centavos={-gastado} />
           </View>
         </View>
       </View>
 
       <Grafica
         valores={valores} elegido={elegido} alElegir={setElegido}
-        descripcion={`${t.your}${nombre}${cuando}: ${aTexto(valores[0])} – ${aTexto(valores[valores.length - 1])}`}
+        descripcion={`${t.your}${nombre}${cuando}: ${dinero(valores[0])} – ${dinero(valores[valores.length - 1])}`}
       />
 
       <Vidrio style={s.periodos}>
@@ -129,7 +163,7 @@ function Inicio() {
         <>
           <View style={s.seccionFila}>
             <Text style={s.seccion} accessibilityRole="header">{t.owed}</Text>
-            <Text style={s.seccionTotal}>{aTexto(pendientes.reduce((suma, p) => suma + p.resta, 0))}</Text>
+            <Text style={s.seccionTotal}>{dinero(pendientes.reduce((suma, p) => suma + p.resta, 0))}</Text>
           </View>
           {pendientes.map((p) => (
             <Pressable
@@ -138,7 +172,7 @@ function Inicio() {
             >
               <View style={s.flex}>
                 <Text style={s.nota} numberOfLines={1}>{p.persona}</Text>
-                <Text style={s.detalle}>{t.leftOf(aTexto(p.resta), aTexto(p.monto))}</Text>
+                <Text style={s.detalle}>{t.leftOf(dinero(p.resta), dinero(p.monto))}</Text>
               </View>
               <Text style={s.cobrar}>{t.addRepayment}</Text>
             </Pressable>
@@ -167,7 +201,7 @@ function Inicio() {
                 <Text style={s.detalle}>{fechaCorta(m.fecha)}</Text>
                 {detalleDe(m) !== '' && <Text style={s.detalle} numberOfLines={1}>{detalleDe(m)}</Text>}
               </View>
-              <Text style={[s.monto, { color: color[m.tipo] }]}>{m.tipo === 'entrada' ? '+' : '-'}{aTexto(m.monto)}</Text>
+              <Text style={[s.monto, { color: color[m.tipo] }]}>{m.tipo === 'entrada' ? '+' : '-'}{dinero(m.monto)}</Text>
             </Pressable>
           </Aparecer>
         )}
@@ -190,9 +224,11 @@ function Inicio() {
           alElegir={(d, h) => { setPeriodo({ desde: d, hasta: h }); setAbierto(undefined); }}
           alCerrar={() => setAbierto(undefined)}
         />
+      ) : abierto === 'monedas' ? (
+        <Monedas moneda={moneda} alElegir={cambiarMoneda} alCerrar={() => setAbierto(undefined)} />
       ) : abierto && (
         <Formulario
-          moneda={MONEDA}
+          moneda={moneda}
           tipo={'nuevo' in abierto ? abierto.nuevo : abierto.tipo}
           movimiento={'nuevo' in abierto ? undefined : abierto}
           prestamos={deudas}
@@ -219,9 +255,9 @@ function useConteo(centavos: number, fijo = false) {
   return fijo ? centavos : visto;
 }
 
-function Total({ centavos, fijo }: { centavos: number; fijo: boolean }) {
-  const final = aTexto(centavos);
-  const visto = aTexto(useConteo(centavos, fijo));
+function Total({ moneda, centavos, fijo }: { moneda: Moneda; centavos: number; fijo: boolean }) {
+  const final = aTexto(centavos, moneda);
+  const visto = aTexto(useConteo(centavos, fijo), moneda);
   const cifra = (texto: string, estilo: StyleProp<ViewStyle>) => {
     const punto = texto.indexOf('.');
     return (
@@ -251,10 +287,10 @@ function Aparecer({ orden, children }: { orden: number; children: ReactNode }) {
 
 const fila = ({ pressed }: { pressed: boolean }): ViewStyle[] => [s.fila, pressed ? { opacity: 0.5 } : {}];
 
-function Pildora({ tipo, etiqueta, centavos }: { tipo: 'entrada' | 'salida'; etiqueta: string; centavos: number }) {
-  const texto = aTexto(useConteo(centavos));
+function Pildora({ moneda, tipo, etiqueta, centavos }: { moneda: Moneda; tipo: 'entrada' | 'salida'; etiqueta: string; centavos: number }) {
+  const texto = aTexto(useConteo(centavos), moneda);
   return (
-    <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${aTexto(centavos)}`}>
+    <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${aTexto(centavos, moneda)}`}>
       <Flecha tipo={tipo} color={color[tipo]} />
       <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{etiqueta} {texto}</Text>
     </View>
@@ -265,7 +301,11 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   pantalla: { flex: 1, backgroundColor: color.fondo },
   resumen: { paddingHorizontal: 20, marginBottom: 12 },
+  cabecera: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  encoge: { flexShrink: 1 },
   titulo: { color: color.texto, fontSize: 20, fontWeight: '500' },
+  moneda: { height: 30, borderRadius: 15, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: color.tarjeta, borderWidth: 1, borderColor: color.borde },
+  monedaTexto: { color: color.texto, fontSize: 14, fontWeight: '600' },
   subrayado: { textDecorationLine: 'underline' },
   // Si las cifras no caben en una línea, las píldoras bajan.
   cifras: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginTop: 10 },

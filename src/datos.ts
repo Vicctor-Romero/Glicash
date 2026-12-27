@@ -1,6 +1,25 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export type Moneda = string; // código ISO: USD, MXN…
+// Código ISO y símbolo. Cada moneda tiene su propio saldo, gráfica y préstamos; nunca se suman ni se convierten.
+// ponytail: lista fija y solo monedas de 2 decimales (los montos son centavos enteros).
+// Para otra moneda: una línea aquí y su nombre en textos.ts. Yen o peso chileno (sin decimales) pedirían cambiar aCentavos y aTexto.
+export const MONEDAS = {
+  USD: '$', MXN: '$', EUR: '€', CAD: '$', GBP: '£', AUD: '$', BRL: 'R$',
+  COP: '$', ARS: '$', PEN: 'S/', GTQ: 'Q', DOP: '$', INR: '₹', PHP: '₱',
+} as const;
+export type Moneda = keyof typeof MONEDAS;
+
+const DE_PAIS: Record<string, Moneda> = {
+  US: 'USD', MX: 'MXN', CA: 'CAD', GB: 'GBP', AU: 'AUD', BR: 'BRL', CO: 'COP',
+  AR: 'ARS', PE: 'PEN', GT: 'GTQ', DO: 'DOP', IN: 'INR', PH: 'PHP',
+};
+const EURO = 'AT BE BG CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK'.split(' ');
+
+/** La moneda con la que empieza la app según el país del teléfono (MX, US…). Si el país no está en la lista, dólares. */
+export function monedaDePais(pais: string | undefined): Moneda {
+  if (pais === undefined) return 'USD';
+  return DE_PAIS[pais] ?? (EURO.includes(pais) ? 'EUR' : 'USD');
+}
 export type Tipo = 'entrada' | 'salida';
 
 export type Movimiento = {
@@ -97,10 +116,10 @@ export function aCentavos(texto: string): number | null {
   return centavos > 0 ? centavos : null;
 }
 
-export function aTexto(centavos: number): string {
+export function aTexto(centavos: number, moneda: Moneda): string {
   const n = Math.abs(centavos) / 100;
   const cifra = n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${centavos < 0 ? '-' : ''}$${cifra}`;
+  return `${centavos < 0 ? '-' : ''}${MONEDAS[moneda]}${cifra}`;
 }
 
 export function aFecha(d: Date): string {
