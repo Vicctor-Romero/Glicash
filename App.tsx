@@ -256,7 +256,7 @@ function Pildora({ tipo, etiqueta, centavos }: { tipo: 'entrada' | 'salida'; eti
   return (
     <View style={[s.pildora, { backgroundColor: color[`${tipo}Fondo`] }]} accessible accessibilityLabel={`${etiqueta} ${aTexto(centavos)}`}>
       <Flecha tipo={tipo} color={color[tipo]} />
-      <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{texto}</Text>
+      <Text style={[s.pildoraTexto, { color: color[tipo] }]}>{etiqueta} {texto}</Text>
     </View>
   );
 }
